@@ -9,24 +9,24 @@ import java.awt.event.KeyEvent;
 
 /**
  * Reusable Chat Panel containing the chat history and message input UI.
- * Refactored to delegate network communication to the parent ClientChatter instance.
+ * Delegates network communication to any component implementing the MessageSender interface.
  */
 public class ChatPanel extends JPanel {
-    private final ClientChatter client;
-    private final String sender;
-    private final String receiver;
+    private final MessageSender senderObj;
+    private final String senderName;
+    private final String receiverName;
 
     private JTextArea txtMessages;
     private JTextArea txtMessage;
     private JButton btnSend;
 
-    public ChatPanel(ClientChatter client, String sender, String receiver) {
-        this.client = client;
-        this.sender = sender;
-        this.receiver = receiver;
+    public ChatPanel(MessageSender senderObj, String senderName, String receiverName) {
+        this.senderObj = senderObj;
+        this.senderName = senderName;
+        this.receiverName = receiverName;
         
         initComponents();
-        txtMessages.append("[System]: Bắt đầu cuộc trò chuyện với " + receiver + ".");
+        txtMessages.append("[System]: Bắt đầu cuộc trò chuyện với " + receiverName + ".");
     }
 
     private void initComponents() {
@@ -44,7 +44,7 @@ public class ChatPanel extends JPanel {
         JScrollPane scrollMessages = new JScrollPane(txtMessages);
         scrollMessages.setBorder(BorderFactory.createTitledBorder(
             BorderFactory.createLineBorder(new Color(218, 220, 224)),
-            "Cuộc hội thoại với " + receiver
+            "Cuộc hội thoại với " + receiverName
         ));
         this.add(scrollMessages, BorderLayout.CENTER);
 
@@ -69,8 +69,6 @@ public class ChatPanel extends JPanel {
         btnSend.setBorderPainted(false);
         
         panelMessage.add(btnSend, BorderLayout.EAST);
-        
-        // Add panelMessage to South
         this.add(panelMessage, BorderLayout.SOUTH);
 
         // 3. Event Listeners
@@ -98,11 +96,11 @@ public class ChatPanel extends JPanel {
             return;
         }
 
-        // Delegate connection write to parent client chatter
-        client.sendPrivateMessage(receiver, msg);
+        // Delegate sending message to parent sender implementation
+        senderObj.sendMessage(receiverName, msg);
 
         // Update UI locally
-        txtMessages.append("\n" + sender + ": " + msg);
+        txtMessages.append("\n" + senderName + ": " + msg);
         txtMessages.setCaretPosition(txtMessages.getDocument().getLength());
 
         // Clear text input
@@ -111,7 +109,7 @@ public class ChatPanel extends JPanel {
     }
 
     /**
-     * Appends a message received from the server (sent by the peer client).
+     * Appends a message received from the network.
      */
     public void appendMessage(String from, String msg) {
         txtMessages.append("\n" + from + ": " + msg);

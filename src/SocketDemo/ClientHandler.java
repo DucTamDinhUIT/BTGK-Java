@@ -88,7 +88,13 @@ public class ClientHandler implements Runnable {
                     if (colonIndex != -1) {
                         String recipient = remaining.substring(0, colonIndex);
                         String text = remaining.substring(colonIndex + 1);
-                        server.relayMessage(username, recipient, text);
+                        
+                        // If the recipient is the Manager, direct the message to the Server GUI
+                        if (recipient.equalsIgnoreCase("Manager")) {
+                            server.receiveMessageFromClient(username, text);
+                        } else {
+                            server.relayMessage(username, recipient, text);
+                        }
                     }
                 }
             }

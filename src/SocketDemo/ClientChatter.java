@@ -15,9 +15,11 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * GUI Client application for Staff (Client Chatter).
- * Logins to server, displays online users list, and lets users double-click to chat in private tabs.
+ * Logins to server, displays online users list (with Manager always at the top), 
+ * and lets users double-click to chat in private tabs.
+ * Implements MessageSender to support sending messages via ChatPanel.
  */
-public class ClientChatter extends JFrame {
+public class ClientChatter extends JFrame implements MessageSender {
     private CardLayout cardLayout;
     private JPanel mainCardPanel;
 
@@ -44,7 +46,7 @@ public class ClientChatter extends JFrame {
     private final ConcurrentHashMap<String, ChatPanel> openChats = new ConcurrentHashMap<>();
 
     public ClientChatter() {
-        super("Yahoo-Style Chat Client");
+        super("Client Chatter");
         initComponents();
         setSize(800, 550);
         setLocationRelativeTo(null);
@@ -221,6 +223,12 @@ public class ClientChatter extends JFrame {
             return;
         }
 
+        // Enforce that a client cannot use the name 'Manager' (which represents the Server)
+        if (name.equalsIgnoreCase("Manager")) {
+            JOptionPane.showMessageDialog(this, "Tên đăng nhập 'Manager' đã được bảo lưu cho hệ thống.", "Tên không hợp lệ", JOptionPane.ERROR_MESSAGE);
+            return;
+        }
+
         try {
             socket = new Socket(ip, port);
             reader = new BufferedReader(new InputStreamReader(socket.getInputStream(), "UTF-8"));
@@ -284,13 +292,14 @@ public class ClientChatter extends JFrame {
     }
 
     /**
-     * Sends private message protocol: MSG:recipient:message
+     * Implements MessageSender. Sends a message from the Client to another client or Manager.
      */
-    public void sendPrivateMessage(String recipient, String msg) {
+    @Override
+    public void sendMessage(String recipient, String message) {
         try {
             synchronized (this) {
                 if (writer != null) {
-                    writer.write("MSG:" + recipient + ":" + msg);
+                    writer.write("MSG:" + recipient + ":" + message);
                     writer.newLine();
                     writer.flush();
                 }
@@ -361,6 +370,9 @@ public class ClientChatter extends JFrame {
                         
                         SwingUtilities.invokeLater(() -> {
                             buddiesModel.clear();
+                            // Manager is always online, so prepend it to the buddies list
+                            buddiesModel.addElement("Manager");
+                            
                             for (String u : users) {
                                 // Don't add ourselves to our chat buddy list
                                 if (!u.equals(myUsername)) {

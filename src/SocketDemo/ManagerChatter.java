@@ -3,6 +3,8 @@ package SocketDemo;
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
 import java.awt.*;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
 import java.io.IOException;
 import java.net.ServerSocket;
 import java.net.Socket;
@@ -11,9 +13,10 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Central GUI Server program for Manager Chatter.
- * Maintains online clients list, relays messages between clients, and provides a server dashboard.
+ * Acts as the Server (Manager) which can both monitor logs and chat with individual clients.
+ * Implements MessageSender to support sending messages via ChatPanel.
  */
-public class ManagerChatter extends JFrame {
+public class ManagerChatter extends JFrame implements MessageSender {
     private JTextField txtPort;
     private JButton btnToggleServer;
     private JLabel lblStatus;
@@ -21,6 +24,7 @@ public class ManagerChatter extends JFrame {
     private JTextArea txtLog;
     private JList<String> listOnlineUsers;
     private DefaultListModel<String> listModel;
+    private JTabbedPane tabbedPane;
 
     private ServerSocket serverSocket;
     private Thread serverThread;
@@ -28,11 +32,14 @@ public class ManagerChatter extends JFrame {
 
     // Thread-safe map of active client handlers
     private final ConcurrentHashMap<String, ClientHandler> clients = new ConcurrentHashMap<>();
+    
+    // Map of active chat panels open on the server
+    private final ConcurrentHashMap<String, ChatPanel> openChats = new ConcurrentHashMap<>();
 
     public ManagerChatter() {
-        super("Yahoo-Style Chat Server (Manager)");
+        super("Manager Chatter (Server & Chat Console)");
         initComponents();
-        setSize(750, 500);
+        setSize(850, 550);
         setLocationRelativeTo(null);
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
     }
@@ -73,33 +80,46 @@ public class ManagerChatter extends JFrame {
 
         this.add(panelHeader, BorderLayout.NORTH);
 
-        // 2. Dashboard Panel (Center Split Pane)
-        // Log Area (Left)
+        // 2. Tabbed Panel (Center-Left) & Online List (Right)
+        tabbedPane = new JTabbedPane();
+        tabbedPane.setFont(new Font("Segoe UI", Font.PLAIN, 12));
+
+        // Setup the persistent dark Server Log console tab
         txtLog = new JTextArea();
         txtLog.setEditable(false);
         txtLog.setFont(new Font("Consolas", Font.PLAIN, 12));
-        txtLog.setBackground(new Color(33, 33, 33)); // Dark theme log console
+        txtLog.setBackground(new Color(33, 33, 33)); // Dark theme
         txtLog.setForeground(new Color(139, 233, 253)); // Soft cyan text
         JScrollPane scrollLog = new JScrollPane(txtLog);
-        scrollLog.setBorder(BorderFactory.createTitledBorder(
-            BorderFactory.createLineBorder(new Color(55, 71, 79)),
-            "Nhật ký hoạt động (Server Log)",
-            0, 0, new Font("Segoe UI", Font.BOLD, 12), Color.WHITE
-        ));
         scrollLog.getViewport().setBackground(new Color(33, 33, 33));
+        
+        tabbedPane.addTab("Nhật ký hệ thống", scrollLog);
 
-        // Online Users List (Right)
+        // Online Users List (Right Panel)
         listModel = new DefaultListModel<>();
         listOnlineUsers = new JList<>(listModel);
         listOnlineUsers.setFont(new Font("Segoe UI", Font.PLAIN, 13));
         listOnlineUsers.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         JScrollPane scrollOnline = new JScrollPane(listOnlineUsers);
-        scrollOnline.setBorder(BorderFactory.createTitledBorder("Thành viên online"));
-        scrollOnline.setPreferredSize(new Dimension(180, 0));
+        scrollOnline.setBorder(BorderFactory.createTitledBorder("Nhân viên online"));
+        scrollOnline.setPreferredSize(new Dimension(200, 0));
 
-        JSplitPane splitPane = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, scrollLog, scrollOnline);
-        splitPane.setDividerLocation(520);
-        splitPane.setResizeWeight(0.7);
+        // Double-click on client to start chatting with them
+        listOnlineUsers.addMouseListener(new MouseAdapter() {
+            @Override
+            public void mouseClicked(MouseEvent e) {
+                if (e.getClickCount() == 2) {
+                    String selectedUser = listOnlineUsers.getSelectedValue();
+                    if (selectedUser != null && !selectedUser.isEmpty()) {
+                        openChatWith(selectedUser);
+                    }
+                }
+            }
+        });
+
+        JSplitPane splitPane = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, tabbedPane, scrollOnline);
+        splitPane.setDividerLocation(600);
+        splitPane.setResizeWeight(0.85);
         this.add(splitPane, BorderLayout.CENTER);
 
         // 3. Action Listeners
@@ -150,7 +170,6 @@ public class ManagerChatter extends JFrame {
                         ClientHandler handler = new ClientHandler(clientSocket, ManagerChatter.this);
                         new Thread(handler).start();
                     } catch (SocketException e) {
-                        // Triggered normal socket close
                         break;
                     } catch (IOException e) {
                         log("[LỖI]: Lỗi chấp nhận kết nối: " + e.getMessage());
@@ -183,6 +202,13 @@ public class ManagerChatter extends JFrame {
         
         SwingUtilities.invokeLater(() -> {
             listModel.clear();
+            
+            // Close all chat tabs except the persistent Log tab (index 0)
+            while (tabbedPane.getTabCount() > 1) {
+                tabbedPane.remove(1);
+            }
+            openChats.clear();
+            
             log("[MÁY CHỦ]: Đã tắt server.");
         });
 
@@ -198,8 +224,7 @@ public class ManagerChatter extends JFrame {
     }
 
     /**
-     * Registers a logged-in client to the active user map.
-     * Thread-safe.
+     * Registers a logged-in client.
      */
     public synchronized boolean registerClient(String username, ClientHandler handler) {
         if (clients.containsKey(username)) {
@@ -207,32 +232,35 @@ public class ManagerChatter extends JFrame {
         }
         clients.put(username, handler);
         
-        // Update GUI
         SwingUtilities.invokeLater(() -> listModel.addElement(username));
         return true;
     }
 
     /**
-     * Removes a client registration.
-     * Thread-safe.
+     * Removes a client.
      */
     public synchronized void removeClient(String username) {
         clients.remove(username);
         
-        // Update GUI
-        SwingUtilities.invokeLater(() -> listModel.removeElement(username));
+        SwingUtilities.invokeLater(() -> {
+            listModel.removeElement(username);
+            
+            // Clean up chat tab if open on disconnect
+            ChatPanel cp = openChats.remove(username);
+            if (cp != null) {
+                tabbedPane.remove(cp);
+            }
+        });
     }
 
     /**
-     * Broadcasts the updated user list to all online clients in USERLIST:user1,user2... format.
+     * Broadcasts the updated user list to all clients in USERLIST:user1,user2... format.
      */
     public synchronized void broadcastUserList() {
         StringBuilder sb = new StringBuilder("USERLIST:");
         boolean first = true;
         for (String name : clients.keySet()) {
-            if (!first) {
-                sb.append(",");
-            }
+            if (!first) sb.append(",");
             sb.append(name);
             first = false;
         }
@@ -244,7 +272,7 @@ public class ManagerChatter extends JFrame {
     }
 
     /**
-     * Relays a private message to a specific recipient.
+     * Relays private messages between clients.
      */
     public synchronized void relayMessage(String sender, String recipient, String message) {
         ClientHandler handler = clients.get(recipient);
@@ -252,12 +280,85 @@ public class ManagerChatter extends JFrame {
             handler.send("MSG:" + sender + ":" + message);
             log("[Chuyển tiếp]: " + sender + " -> " + recipient + ": " + message);
         } else {
-            // Recipient offline, send error back to sender
+            // Recipient offline, notify sender
             ClientHandler senderHandler = clients.get(sender);
             if (senderHandler != null) {
                 senderHandler.send("MSG:Hệ Thống:Không thể gửi tin nhắn. Người dùng '" + recipient + "' đã ngoại tuyến.");
             }
         }
+    }
+
+    /**
+     * Handles incoming messages sent by a client to the Manager.
+     */
+    public void receiveMessageFromClient(String sender, String message) {
+        SwingUtilities.invokeLater(() -> {
+            openChatWith(sender);
+            ChatPanel cp = openChats.get(sender);
+            if (cp != null) {
+                cp.appendMessage(sender, message);
+            }
+            log("[Nhận tin]: " + sender + " -> Manager: " + message);
+        });
+    }
+
+    /**
+     * Implements MessageSender. Sends a message from the Manager to a client.
+     */
+    @Override
+    public void sendMessage(String recipient, String message) {
+        ClientHandler handler = clients.get(recipient);
+        if (handler != null) {
+            handler.send("MSG:Manager:" + message);
+            log("[Gửi đi]: Manager -> " + recipient + ": " + message);
+        } else {
+            log("[LỖI]: Không thể gửi. Người dùng " + recipient + " đã offline.");
+        }
+    }
+
+    /**
+     * Opens a private chat session tab with a connected client.
+     */
+    public void openChatWith(String clientName) {
+        if (openChats.containsKey(clientName)) {
+            tabbedPane.setSelectedComponent(openChats.get(clientName));
+            return;
+        }
+
+        ChatPanel panel = new ChatPanel(this, "Manager", clientName);
+        openChats.put(clientName, panel);
+        tabbedPane.addTab(clientName, panel);
+
+        // Add close button to the tab
+        int index = tabbedPane.indexOfComponent(panel);
+        tabbedPane.setTabComponentAt(index, createTabTitlePanel(clientName, panel));
+        tabbedPane.setSelectedComponent(panel);
+    }
+
+    /**
+     * Creates custom tab title component with a close button.
+     */
+    private JPanel createTabTitlePanel(String title, ChatPanel panel) {
+        JPanel titlePanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 5, 0));
+        titlePanel.setOpaque(false);
+        JLabel lblTitle = new JLabel(title);
+        
+        JButton btnClose = new JButton("x");
+        btnClose.setFont(new Font("Segoe UI", Font.BOLD, 10));
+        btnClose.setMargin(new Insets(0, 4, 0, 4));
+        btnClose.setFocusPainted(false);
+        btnClose.setBorderPainted(false);
+        btnClose.setContentAreaFilled(false);
+        btnClose.setCursor(new Cursor(Cursor.HAND_CURSOR));
+        
+        btnClose.addActionListener(e -> {
+            tabbedPane.remove(panel);
+            openChats.remove(title);
+        });
+
+        titlePanel.add(lblTitle);
+        titlePanel.add(btnClose);
+        return titlePanel;
     }
 
     /**
